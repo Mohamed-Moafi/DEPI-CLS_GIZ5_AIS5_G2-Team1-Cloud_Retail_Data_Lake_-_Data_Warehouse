@@ -1,0 +1,31 @@
+table,column,issue,severity,affected_rows,recommended_fix
+FactSales,CustomerKey,Foreign key has no matching dimension row,Critical,0,Resolve against CustomerKey; route unmatched rows to an exception table rather than silently dropping them.
+FactSales,ProductKey,Foreign key has no matching dimension row,Critical,0,Resolve against ProductKey; route unmatched rows to an exception table rather than silently dropping them.
+FactSales,StoreKey,Foreign key has no matching dimension row,Critical,0,Resolve against StoreKey; route unmatched rows to an exception table rather than silently dropping them.
+FactSales,OrderID + OrderLineNumber,Duplicate order-line grain,High,486862,Confirm intended grain; deduplicate exact repeats or assign unique order-line IDs.
+DimCustomer,BirthDate,Age outside required range 18–79,High,2622,Recalculate age from parsed date; validate against business rule and quarantine out-of-range records.
+DimCustomer,BirthDate,Unparseable / missing birth date,High,1127,Parse known formats explicitly; quarantine unresolved strings rather than guessing.
+DimProduct,ProductSKU,SKU does not follow PREFIX-nnn pattern,High,0,Validate two-letter prefix and three-digit suffix; quarantine unknown prefixes.
+DimProduct,Category,Category inconsistent with SKU prefix,High,0,Derive category from an approved prefix-to-category mapping; do not infer from free text.
+DimProduct,ListPrice,Non-positive or missing list price,High,0,Reject or correct prices using an authoritative product price source.
+DimStore,StateCode,Store state outside contiguous-US state set,High,0,Map state codes to the approved 48-state reference list.
+DimStore,Latitude/Longitude,Coordinates outside broad contiguous-US bounds,High,0,Validate coordinate ranges and use a geospatial point-in-polygon check for exact state membership.
+FactSales,Quantity,Null or invalid numeric measure,High,0,Cast to the target numeric type; reject nulls and enforce non-negative measures / positive quantity.
+FactSales,UnitPrice,Null or invalid numeric measure,High,0,Cast to the target numeric type; reject nulls and enforce non-negative measures / positive quantity.
+FactSales,SalesAmount,Null or invalid numeric measure,High,0,Cast to the target numeric type; reject nulls and enforce non-negative measures / positive quantity.
+FactSales,SalesAmount,Sales amount does not reconcile to quantity × unit price × (1-discount),High,0,Recompute from governed pricing/discount fields and document rounding rules.
+FactSales,DiscountPct,"Discount outside [0, 1]",High,0,Validate discount as a fraction between zero and one; standardize percentage units.
+DimCustomer,Latitude/Longitude,Missing or outside broad contiguous-US bounds,High,0,Validate coordinate ranges; quarantine rows that fail.
+DimCustomer,Email,Same email shared by multiple customers,Medium,23177,Review for duplicate customer records before merging; shared household emails may be legitimate.
+DimCustomer,BirthDate,Ambiguous day/month order (slash format),Medium,9667,Confirm the source system's day/month convention; do not guess for ambiguous values.
+DimCustomer,LastName,Special characters / non-standard name characters,Medium,2740,"Keep the raw value; create a standardized comparison field using Unicode normalization, trimming, and a reviewed character policy."
+DimCustomer,FirstName,Special characters / non-standard name characters,Medium,2708,"Keep the raw value; create a standardized comparison field using Unicode normalization, trimming, and a reviewed character policy."
+DimCustomer,Email,Malformed email address,Medium,2521,"Trim and lowercase; validate syntax, then verify deliverability separately."
+DimCustomer,Latitude/Longitude,Coordinates resolve to a place outside the US,Medium,509,Review against the address record; border-adjacent points can resolve to a neighbouring country.
+DimProduct,Prefix,Prefix column differs from SKU prefix,Medium,0,Derive Prefix from ProductSKU rather than storing it independently.
+DimStore,StateCode,State has no store or has more than five stores,Medium,0,Ensure each contiguous state has between one and five distinct stores.
+DimCustomer,LastName,Inconsistent casing (all lower or all upper),Low,6912,Apply a reviewed proper-case rule (watch for Mc/O'/hyphenated names).
+DimCustomer,FirstName,Inconsistent casing (all lower or all upper),Low,6769,Apply a reviewed proper-case rule (watch for Mc/O'/hyphenated names).
+DimCustomer,FirstName,Leading/trailing/repeated whitespace,Low,180,Trim and collapse whitespace in a standardized field.
+DimCustomer,LastName,Leading/trailing/repeated whitespace,Low,168,Trim and collapse whitespace in a standardized field.
+DimCustomer,AddressID,Address identifier does not follow customer_n-address_n pattern,Low,0,Standardize the identifier format; keep address attributes separate from the identifier.
