@@ -17,7 +17,7 @@ import pandas as pd
 
 __all__ = ["os", "sys", "re", "io", "json", "time", "uuid", "hashlib", "dt", "reduce", "pd", "log", "fail", "require", "step",
            "P", "show", "PipelineError", "connect", "Ctx", "ZONES", "MODEL", "ENTITIES", "load_dotenv", "write_zone", "read_zone",
-           "write_json", "read_json", "latest_json", "zone_root", "SqlClient", "CFG", "mermaid_erd", "rm_zone", "zone_exists", "PARQUET_TARGET_MB"]
+           "write_json", "read_json", "latest_json", "zone_root", "SqlClient", "CFG", "mermaid_erd", "rm_zone", "zone_exists", "PARQUET_TARGET_MB", "PoolManager"]
 
 try:
     display
@@ -113,6 +113,13 @@ class _Cfg:
         self.sql_storage_auth = e("SYNAPSE_STORAGE_AUTH", "passthrough")   # passthrough | managed_identity | sas
         self.sql_odbc_version = e("SYNAPSE_ODBC_VERSION", "18")
         self.sql_create_database = e("SYNAPSE_CREATE_DATABASE", "1") == "1"
+        # dedicated SQL pool (the warehouse)
+        self.pool = e("SYNAPSE_DEDICATED_POOL")                      # e.g. sqlpool_cyberlife (this is also the database name)
+        self.dw_server = e("SYNAPSE_DW_SERVER") or (f"{self.workspace}.sql.azuresynapse.net" if self.workspace else None)
+        self.resource_group, self.subscription = e("AZURE_RESOURCE_GROUP"), e("AZURE_SUBSCRIPTION_ID")
+        self.pool_auto_resume = e("SYNAPSE_POOL_AUTO_RESUME", "1") == "1"
+        self.pool_auto_pause = e("SYNAPSE_POOL_AUTO_PAUSE", "1") == "1"
+        self.dw_load_auth = e("SYNAPSE_DW_LOAD_AUTH", "auto")        # auto | storage_key | sas | managed_identity | passthrough
         # spark
         self.spark_master = e("SPARK_MASTER", "local[*]")
         self.spark_memory = e("SPARK_DRIVER_MEMORY", "4g")
@@ -272,7 +279,7 @@ def _detect_env():
     except Exception:
         return "local"
 
-def _validate(need_spark, need_sql):
+def _validate(need_spark, need_sql, need_dw=False):
     c, problems = CFG, []
     def need(name, val, why):
         if _ph(val): problems.append(f"  - {name:<26} {why}")
@@ -292,7 +299,7 @@ def _validate(need_spark, need_sql):
             need("AZURE_CLIENT_SECRET", c.client_secret, "service principal")
         if c.auth_mode == "synapse" and env != "synapse":
             problems.append("  - AZURE_AUTH_MODE=synapse only works inside a Synapse notebook")
-    if need_sql:
+    if need_sql or need_dw:
         one_of("SYNAPSE_SQL_BACKEND", c.sql_backend, {"pyodbc", "jdbc"})
         one_of("SYNAPSE_SQL_AUTH", c.sql_auth, {"sql_login", "aad_sp", "aad_default", "aad_interactive", "synapse_token"})
         one_of("SYNAPSE_STORAGE_AUTH", c.sql_storage_auth, {"passthrough", "managed_identity", "sas"})
@@ -300,6 +307,14 @@ def _validate(need_spark, need_sql):
             problems.append("  - serverless SQL needs CYBERLIFE_STORAGE_MODE=adls (it reads Azure storage)")
         if _ph(c.sql_server):
             need("SYNAPSE_WORKSPACE", c.workspace, "workspace name (or set SYNAPSE_SQL_SERVER)")
+        if need_dw:
+            if _ph(c.dw_server): need("SYNAPSE_WORKSPACE", c.workspace, "workspace name (the dedicated endpoint is <workspace>.sql.azuresynapse.net)")
+            need("SYNAPSE_DEDICATED_POOL", c.pool, "name of the dedicated SQL pool (= its database name)")
+            one_of("SYNAPSE_DW_LOAD_AUTH", c.dw_load_auth, {"auto", "storage_key", "sas", "managed_identity", "passthrough"})
+            if c.dw_load_auth == "storage_key": need("AZURE_STORAGE_KEY", c.key, "SYNAPSE_DW_LOAD_AUTH=storage_key")
+            if c.dw_load_auth == "sas": need("AZURE_STORAGE_SAS", c.sas, "SYNAPSE_DW_LOAD_AUTH=sas")
+            if bool(c.subscription) != bool(c.resource_group):
+                problems.append("  - AZURE_SUBSCRIPTION_ID / AZURE_RESOURCE_GROUP   set both (pool resume/pause) or neither")
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(c.sql_database)):
             problems.append(f"  - SYNAPSE_SQL_DATABASE      letters/digits/underscore only, got {c.sql_database!r}")
         if c.sql_auth == "sql_login":
@@ -307,7 +322,7 @@ def _validate(need_spark, need_sql):
         if c.sql_auth == "aad_sp":
             need("AZURE_TENANT_ID", c.tenant, "SYNAPSE_SQL_AUTH=aad_sp"); need("AZURE_CLIENT_ID", c.client_id, "SYNAPSE_SQL_AUTH=aad_sp")
             need("AZURE_CLIENT_SECRET", c.client_secret, "SYNAPSE_SQL_AUTH=aad_sp")
-        if c.sql_storage_auth == "sas": need("AZURE_STORAGE_SAS", c.sas, "SYNAPSE_STORAGE_AUTH=sas")
+        if c.sql_storage_auth == "sas" and need_sql: need("AZURE_STORAGE_SAS", c.sas, "SYNAPSE_STORAGE_AUTH=sas")
         if c.sql_storage_auth == "passthrough" and c.sql_auth == "sql_login":
             problems.append("  - SYNAPSE_STORAGE_AUTH=passthrough cannot be combined with SYNAPSE_SQL_AUTH=sql_login")
         if c.sql_backend == "pyodbc" and env == "synapse":
@@ -406,10 +421,12 @@ def _spark_exists(ctx, rel):
 # ======================================================================================================================
 class SqlClient:
     AAD_SCOPE = "https://database.windows.net/.default"
-    def __init__(self, ctx):
+    def __init__(self, ctx, dedicated=False):
         self.ctx, self._conns, self._token, self._ts = ctx, {}, None, 0
         c = CFG
-        self.server = c.sql_server or f"{c.workspace}-ondemand.sql.azuresynapse.net"
+        self.dedicated = dedicated
+        self.server = c.dw_server if dedicated else (c.sql_server or f"{c.workspace}-ondemand.sql.azuresynapse.net")
+        self.default_db = c.pool if dedicated else c.sql_database
     def token(self):
         if self._token and time.time() - self._ts < 2400: return self._token
         c = CFG
@@ -466,7 +483,7 @@ class SqlClient:
             if t in {"int", "bigint", "smallint", "tinyint", "float", "real", "decimal", "numeric", "money"}: df[col] = pd.to_numeric(df[col])
         return df
     def run(self, sql, db=None):
-        db = db or CFG.sql_database; t = time.perf_counter()
+        db = db or self.default_db; t = time.perf_counter()
         try:
             df = self._run_pyodbc(sql, db) if CFG.sql_backend == "pyodbc" else self._run_jdbc(sql, db)
         except PipelineError:
@@ -487,24 +504,67 @@ class SqlClient:
         self._conns = {}
 
 # ======================================================================================================================
+# dedicated SQL pool lifecycle (Azure management REST API: state / resume / pause)
+# ======================================================================================================================
+class PoolManager:
+    API = "2021-06-01"
+    def __init__(self):
+        c = CFG
+        self.enabled = bool(c.subscription and c.resource_group and c.workspace and c.pool)
+        self.url = (f"https://management.azure.com/subscriptions/{c.subscription}/resourceGroups/{c.resource_group}"
+                    f"/providers/Microsoft.Synapse/workspaces/{c.workspace}/sqlPools/{c.pool}") if self.enabled else None
+    def _headers(self):
+        c = CFG
+        from azure.identity import ClientSecretCredential, DefaultAzureCredential
+        cred = ClientSecretCredential(c.tenant, c.client_id, c.client_secret) if (c.tenant and c.client_id and c.client_secret) else DefaultAzureCredential()
+        return {"Authorization": f"Bearer {cred.get_token('https://management.azure.com/.default').token}", "Content-Type": "application/json"}
+    def _call(self, method, suffix=""):
+        import requests
+        r = requests.request(method, f"{self.url}{suffix}?api-version={self.API}", headers=self._headers(), timeout=60)
+        if r.status_code >= 300:
+            fail(f"Azure management API {method} {suffix or '(pool)'} -> HTTP {r.status_code}: {r.text[:400]}\n"
+                 "  The service principal needs Contributor (or Synapse SQL pool operator rights) on the workspace / resource group; check subscription id, resource group and pool name.")
+        return r
+    def state(self):
+        require(self.enabled, "pool management needs AZURE_SUBSCRIPTION_ID and AZURE_RESOURCE_GROUP")
+        return self._call("GET").json().get("properties", {}).get("status")
+    def wait_for(self, wanted, timeout=900):
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            st = self.state()
+            if st == wanted: return st
+            log(f"pool {CFG.pool} is {st}, waiting for {wanted} ...", "DEBUG"); time.sleep(15)
+        fail(f"pool {CFG.pool} did not reach {wanted} within {timeout}s")
+    def resume(self):
+        log(f"resuming pool {CFG.pool} (takes a few minutes) ...")
+        self._call("POST", "/resume"); self.wait_for("Online"); log(f"pool {CFG.pool} is Online")
+    def pause(self):
+        st = self.state()
+        if st == "Paused": log(f"pool {CFG.pool} is already Paused"); return st
+        log(f"pausing pool {CFG.pool} ...")
+        self._call("POST", "/pause"); self.wait_for("Paused"); log(f"pool {CFG.pool} is Paused - compute billing has stopped")
+        return "Paused"
+
+# ======================================================================================================================
 # the context object + connect()
 # ======================================================================================================================
 class Ctx:
     """Everything a notebook needs. Created by connect()."""
     def __init__(self):
         self.run_id = RUN_ID
-        self.env = self.cfg = self.landing = self.lake = self.spark = self.sql = None
+        self.env = self.cfg = self.landing = self.lake = self.spark = self.sql = self.dw = self.pool = None
     def root(self, zone):          return CFG.roots[zone]
     def path(self, zone, *parts):  return P(CFG.roots[zone], *parts)
     def uri(self, zone, *parts):   return self.lake.spark_uri(self.path(zone, *parts))
     def close(self):
         if self.sql: self.sql.close()
+        if self.dw: self.dw.close()
         if self.spark is not None and self.env == "local":
             self.spark.stop(); log("Spark session stopped")
 
 def zone_root(zone): return CFG.roots[zone]
 
-def connect(spark=True, sql=False, probe=True, dotenv=None):
+def connect(spark=True, sql=False, probe=True, dotenv=None, dw=False):
     """Validate configuration, prove connectivity (including WRITE access), start Spark and (optionally) serverless SQL."""
     global CFG
     used = load_dotenv(dotenv)
@@ -512,8 +572,8 @@ def connect(spark=True, sql=False, probe=True, dotenv=None):
     ctx = Ctx(); ctx.cfg = CFG
     with step("Configuration"):
         log(f".env file: {used or 'none (environment variables only)'}")
-        ctx.env = _validate(spark, sql)
-        _check_packages(ctx.env, spark, sql)
+        ctx.env = _validate(spark, sql, dw)
+        _check_packages(ctx.env, spark, sql or dw)
         log(f"env={ctx.env} | storage={CFG.storage_mode} | auth={CFG.auth_mode if CFG.storage_mode == 'adls' else 'n/a'} | "
             f"spark={'yes' if spark else 'no'} | sql={'yes (' + CFG.sql_backend + '/' + CFG.sql_auth + ')' if sql else 'no'} | run_id={RUN_ID}")
     with step("Storage connection"):
@@ -535,7 +595,7 @@ def connect(spark=True, sql=False, probe=True, dotenv=None):
     if spark:
         with step("Spark"):
             from pyspark.sql import SparkSession
-            ctx.spark = _get_spark(ctx.env, sql)
+            ctx.spark = _get_spark(ctx.env, sql or dw)
             ctx.spark.sparkContext.setLogLevel("WARN")
             for k, v in {"spark.sql.ansi.enabled": "false", "spark.sql.legacy.timeParserPolicy": "CORRECTED", "spark.sql.session.timeZone": "UTC",
                          "spark.sql.execution.arrow.pyspark.enabled": "true", "spark.sql.execution.arrow.pyspark.fallback.enabled": "true",
@@ -563,6 +623,26 @@ def connect(spark=True, sql=False, probe=True, dotenv=None):
             ctx.sql = SqlClient(ctx)
             info = ctx.sql.run("SELECT @@VERSION AS version, DB_NAME() AS db", db="master")
             log(f"connected to {ctx.sql.server} via {CFG.sql_backend}/{CFG.sql_auth}: {str(info.iat[0, 0]).splitlines()[0]}")
+    if dw:
+        with step("Dedicated SQL pool (warehouse)"):
+            ctx.pool = PoolManager()
+            if ctx.pool.enabled:
+                st = ctx.pool.state()
+                log(f"pool {CFG.pool} status: {st}")
+                if st == "Paused":
+                    require(CFG.pool_auto_resume, f"pool {CFG.pool} is Paused. Resume it (Synapse Studio > Manage > SQL pools) or set SYNAPSE_POOL_AUTO_RESUME=1.")
+                    ctx.pool.resume()
+                else:
+                    require(st == "Online", f"pool {CFG.pool} is in state {st!r}; wait until it is Online.")
+            else:
+                log("AZURE_SUBSCRIPTION_ID / AZURE_RESOURCE_GROUP not set: cannot check or resume the pool automatically (it must be Online)", "WARN")
+            ctx.dw = SqlClient(ctx, dedicated=True)
+            try:
+                info = ctx.dw.run("SELECT @@VERSION AS version, DB_NAME() AS db")
+            except PipelineError as e:
+                fail(str(e) + "\n  Dedicated pool checklist: pool is Online; your IP is in the workspace firewall; the login exists IN the pool database "
+                     "(run once as workspace admin:  CREATE USER [<app name>] FROM EXTERNAL PROVIDER;  EXEC sp_addrolemember 'db_owner', '<app name>';)")
+            log(f"connected to {ctx.dw.server} / database {CFG.pool}: {str(info.iat[0, 0]).splitlines()[0]}")
     log("CONNECTION CONFIRMED - all requested services reachable")
     return ctx
 
