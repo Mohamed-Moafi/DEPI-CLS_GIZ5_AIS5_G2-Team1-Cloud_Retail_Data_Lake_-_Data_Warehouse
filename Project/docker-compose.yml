@@ -1,0 +1,34 @@
+# docker compose up -d source-api                      -> source system running, extract every day at 09:00
+# docker compose run --rm source-api now               -> one extract right now
+# docker compose run --rm pipeline                     -> pipeline once on the newest batch
+# docker compose run --rm pipeline python pipeline.py --once --generate-source    -> extract + pipeline in one go
+# docker compose --profile scheduler up -d scheduler   -> pipeline every day at PIPELINE_CRON (default 10:00 UTC)
+x-common: &common
+  build: .
+  env_file: [.env]
+  volumes:
+    - ./lake_local:/app/lake_local          # the "data lake" when CYBERLIFE_STORAGE_MODE=localfs
+    - ./source_state:/app/source_state      # the source system's own database state
+    - ./runs:/app/runs                      # executed notebooks of every pipeline run
+    - ivy-cache:/home/app/.ivy2
+
+services:
+  source-api:
+    <<: *common
+    entrypoint: ["python", "-m", "source_system.api"]
+    command: ["daily"]
+    ports: ["8000:8000"]
+    healthcheck: {test: ["CMD", "curl", "-f", "http://localhost:8000/health"], interval: 30s, timeout: 5s, retries: 3}
+    restart: unless-stopped
+  pipeline:
+    <<: *common
+    command: ["python", "pipeline.py", "--once"]
+    environment: {SPARK_DRIVER_MEMORY: "${SPARK_DRIVER_MEMORY:-4g}"}
+  scheduler:
+    <<: *common
+    profiles: ["scheduler"]
+    command: ["python", "pipeline.py"]
+    environment: {PIPELINE_CRON: "${PIPELINE_CRON:-0 10 * * *}"}
+    restart: unless-stopped
+volumes:
+  ivy-cache:

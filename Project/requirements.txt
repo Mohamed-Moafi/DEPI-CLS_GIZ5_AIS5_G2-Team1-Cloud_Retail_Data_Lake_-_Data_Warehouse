@@ -1,0 +1,18 @@
+# versions marked == are the ones this project was tested with
+pyspark==4.3.0
+pandas==3.0.6
+numpy==2.5.4
+pyarrow==26.0.1
+openpyxl==3.1.5
+reverse_geocoder>=1.5.1
+scipy>=1.11
+papermill>=2.6
+prefect>=3.0
+ipykernel>=6.29
+nbformat>=5.10
+azure-storage-file-datalake>=12.14
+azure-identity>=1.17
+requests>=2.32
+pyodbc>=5.1
+tzdata
+pytest>=8
