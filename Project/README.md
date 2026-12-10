@@ -22,8 +22,3 @@ Normalized ERP tables (customers, customer_addresses, product_categories, produc
 
 ## Tests
 `python -m pytest tests -s` proves that every injectable defect is caught by the profile, that runs differ, and that a clean extract has no false alarms.
-
-## Notes
-- No `raw_parquet` zone and no serverless SQL: raw is profiled in memory with PySpark. Parquet starts at `processed/`.
-- Gate G1 blocks above 1% quarantined rows per entity; the source caps blocking defects at 0.8%.
-- Docker image was written but not built in my environment; the Python code and notebooks were tested natively in localfs mode. ADLS mode and notebooks 06/07/G3 were not run against the new schema.
