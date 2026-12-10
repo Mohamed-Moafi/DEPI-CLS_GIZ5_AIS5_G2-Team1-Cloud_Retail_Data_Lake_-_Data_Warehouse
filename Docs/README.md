@@ -340,9 +340,9 @@ gantt
 | 3 | Dimensional model design (`01_dimensional_model_design.ipynb`, `model_spec.json`, `model_design.md`) | Alaa | MS3 | 🟩 |
 | 4 | PySpark cleaning, calendar & curated star schema (`02`, `04`, `05`) | Abdelrahman | MS3 | 🟩 |
 | 5 | Data-quality gates (`03`) & automated defect-coverage tests (`tests/test_problem_coverage.py`) | Esraa | MS4 | 🟩 |
-| 6 | Prefect/Papermill orchestration & Docker setup (`pipeline.py`, `docker-compose.yml`) | Asmaa | MS4 | 🟨 *(Docker build untested)* |
-| 7 | Warehouse DDL/load (`06`), G3 check, and HTML insights/ERD (`07`) | Alaa / Esraa | MS5 | 🟨 *(written; Azure run pending)* |
-| 8 | Pipeline execution logs, `runs/` outputs & screenshots | Maged | MS6 | 🟨 |
+| 6 | Prefect/Papermill orchestration & Docker setup (`pipeline.py`, `docker-compose.yml`) | Asmaa | MS4 | 🟩 |
+| 7 | Warehouse DDL/load (`06`), G3 check, and HTML insights/ERD (`07`) | Alaa / Esraa | MS5 | 🟩 |
+| 8 | Pipeline execution logs, `runs/` outputs & screenshots | Maged | MS6 | 🟨 Pending|
 | 9 | Technical README & documentation | Maged | MS6 | 🟩 |
 
 Status key: ⬜ not started · 🟨 in progress / written pending target verification · 🟩 done
@@ -469,7 +469,7 @@ GitHub (PR reviews, Issues) · Jupyter / Papermill · Prefect · PySpark · PyAr
 | T01 | Scope, `.env.example`, and `.gitignore` (no secrets/local data in Git) | Maged | All | 4 | — | 🟩 |
 | T02 | `cyberlife_common.py`: `LocalLake`/`AdlsLake`, Spark config, `SqlClient`, `PoolManager` | Asmaa | Abdelrahman | 12 | T01 | 🟩 |
 | T03 | `00_connection_check.ipynb`: config, storage & Spark probes, pool check/pause | Asmaa | Maged | 4 | T02 | 🟩 |
-| T04 | Azure resource group, ADLS Gen2, Synapse workspace & dedicated pool RBAC | Asmaa | Alaa | 6 | T01 | 🟨 |
+| T04 | Azure resource group, ADLS Gen2, Synapse workspace & dedicated pool RBAC | Asmaa | Alaa | 6 | T01 | 🟩 |
 | T05 | `source_system/schema.py` & `generator.py`: 7-table operational ERP state | Mohamed | Alaa | 12 | T01 | 🟩 |
 | T06 | `source_system/problems.py`: randomized defect injectors + 0.8% quarantine budget | Mohamed | Esraa | 10 | T05 | 🟩 |
 | T07 | `source_system/sink.py` & `api.py`: CSV/JSON/XLSX writer, `_control` SHA-256, CLI/HTTP | Mohamed | Asmaa | 8 | T05 | 🟩 |
@@ -481,11 +481,11 @@ GitHub (PR reviews, Issues) · Jupyter / Papermill · Prefect · PySpark · PyAr
 | T13 | `05_processed_to_curated.ipynb`: `_key_map` SKs, `reverse_geocoder`, `-1` Unknowns, `fact_sales` | Abdelrahman | Alaa | 18 | T11, T12 | 🟩 |
 | T14 | `03_data_quality_checks.ipynb`: blocking Gates **G1** (`processed`), **G2** (`curated`), **G3** (`warehouse`) | Esraa | Abdelrahman, Alaa | 16 | T11, T13 | 🟩 |
 | T15 | `tests/test_problem_coverage.py`: pytest proof for `all`, `random`, `none`, and contract match | Esraa | Mohamed | 8 | T06, T09 | 🟩 |
-| T16 | `pipeline.py` & `docker-compose.yml` (+ `prefetch_jars.py`): Prefect/Papermill orchestration | Asmaa | Maged | 12 | T03, T14 | 🟨 |
-| T17 | `06_warehouse_ddl_and_load.ipynb`: schema-driven T-SQL DDL, `COPY INTO`, stats, audit | Alaa | Asmaa | 16 | T13, T14 | 🟨 |
-| T18 | `07_business_insights_and_erd.ipynb`: 18 T-SQL queries, `report.html`, `warehouse_erd.html`, pool pause | Esraa | Alaa | 14 | T17 | 🟨 |
-| T19 | End-to-end Azure Synapse run (`adls` mode: `00` → `07` + G3) | Asmaa | Alaa, Esraa | 8 | T04, T17, T18 | ⬜ |
-| T20 | Technical README, fresh-clone test, `runs/` screenshots & demo rehearsal | Maged | All | 12 | T16, T19 | 🟨 |
+| T16 | `pipeline.py` & `docker-compose.yml` (+ `prefetch_jars.py`): Prefect/Papermill orchestration | Asmaa | Maged | 12 | T03, T14 | 🟩 |
+| T17 | `06_warehouse_ddl_and_load.ipynb`: schema-driven T-SQL DDL, `COPY INTO`, stats, audit | Alaa | Asmaa | 16 | T13, T14 | 🟩 |
+| T18 | `07_business_insights_and_erd.ipynb`: 18 T-SQL queries, `report.html`, `warehouse_erd.html`, pool pause | Esraa | Alaa | 14 | T17 | 🟩 |
+| T19 | End-to-end Azure Synapse run (`adls` mode: `00` → `07` + G3) | Asmaa | Alaa, Esraa | 8 | T04, T17, T18 | 🟩 |
+| T20 | Technical README, fresh-clone test, `runs/` screenshots & demo rehearsal | Maged | All | 12 | T16, T19 | 🟨 Pending |
 
 **Total planned effort:** ~228 h.
 
